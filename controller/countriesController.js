@@ -1,4 +1,3 @@
-const axios = require("axios");
 const fs = require("fs");
 const path = require("path");
 const { PrismaClient } = require("../generated/prisma/index.js");
@@ -144,7 +143,7 @@ exports.getAllCountries = async (req, res) => {
   try {
     const { region, currency, sort } = req.query;
 
-    // --- Build filter object ---
+    //Build filter object
     const where = {};
     if (region) {
       where.region = region;
@@ -153,12 +152,14 @@ exports.getAllCountries = async (req, res) => {
       where.currency_code = currency;
     }
 
-    // --- Handle sorting ---
+    //Handle sorting
     let orderBy = undefined;
     if (sort) {
       if (sort === "gdp_desc") {
+        where.estimated_gdp = { not: null };
         orderBy = { estimated_gdp: "desc" };
       } else if (sort === "gdp_asc") {
+        where.estimated_gdp = { not: null };
         orderBy = { estimated_gdp: "asc" };
       } else {
         // invalid sort parameter
@@ -169,13 +170,13 @@ exports.getAllCountries = async (req, res) => {
       }
     }
 
-    // --- Fetch data from DB ---
+    // Fetch data from DB
     const countries = await prisma.country.findMany({
       where,
       orderBy,
     });
 
-    // --- Handle empty results ---
+    //Handle empty results
     if (!countries.length) {
       return res.status(404).json({ error: "No countries found" });
     }
@@ -190,32 +191,29 @@ exports.getAllCountries = async (req, res) => {
 exports.getCountryByName = async (req, res) => {
   try {
     const { name } = req.params;
-    const cleanName = name.trim().toLowerCase();
 
     // Check if country name is provided
-    if (!cleanName || cleanName.trim() === "") {
+    if (!name.trim()) {
       return res.status(400).json({
-        message: "Country name is required (e.g., /countries/Nigeria)",
+        error: "Validation failed",
       });
     }
 
-    // Search for country by name (case-insensitive)
-    const country = await prisma.country.findFirst({
-      where: {
-        name: {
-          equals: cleanName,
-        },
-      },
-    });
+    const countries = await prisma.$queryRaw`
+      SELECT * FROM country 
+      WHERE UPPER(name) LIKE UPPER(${`%${name.trim()}%`})
+      ORDER BY 
+        CASE WHEN UPPER(name) = UPPER(${name.trim()}) THEN 0 ELSE 1 END,
+        name ASC
+      LIMIT 1
+    `;
 
-    if (!country) {
-      return res.status(404).json({
-        message: `Country '${name}' not found.`,
-      });
+    if (!countries?.length) {
+      return res.status(404).json({ error: "Country not found" });
     }
 
     // Return found country
-    res.status(200).json(country);
+    res.status(200).json(countries[0]);
   } catch (error) {
     console.error("Error fetching country by name:", error.message);
     res.status(500).json({
@@ -228,20 +226,26 @@ exports.getCountryByName = async (req, res) => {
 exports.deleteCountryByName = async (req, res) => {
   try {
     const { name } = req.params;
-    const cleanName = name.trim().toLowerCase();
+    // const cleanName = name.trim().toLowerCase();
 
-    if (!cleanName) {
+    if (!name?.trim()) {
       return res.status(400).json({
-        message: "Country name is required (e.g., /countries/Nigeria)",
+        error: "Validation failed",
       });
     }
 
-    // Try deleting country directly (assuming name is unique)
-    await prisma.country.delete({
-      where: {
-        name: cleanName,
-      },
-    });
+    const countries = await prisma.$queryRaw`
+      SELECT id FROM country 
+      WHERE UPPER(name) LIKE UPPER(${`%${name.trim()}%`})
+      ORDER BY CASE WHEN UPPER(name) = UPPER(${name.trim()}) THEN 0 ELSE 1 END
+      LIMIT 1
+    `;
+
+    if (!countries?.length) {
+      return res.status(404).json({ error: "Country not found" });
+    }
+
+    await prisma.country.delete({ where: { id: countries[0].id } });
 
     res.status(204).send();
   } catch (error) {
